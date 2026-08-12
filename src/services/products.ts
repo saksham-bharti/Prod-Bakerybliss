@@ -331,12 +331,10 @@ export async function fetchAllProducts(): Promise<Product[]> {
       parentCategoriesMap
     );
 
-    // Override rating and reviewCount with aggregated values from reviews table when available
+    // Always source rating and reviewCount from reviews aggregation to avoid stale mock values.
     const stats = reviewStatsMap.get(product.id);
-    if (stats) {
-      transformed.rating = stats.average;
-      transformed.reviewCount = stats.count;
-    }
+    transformed.rating = stats ? stats.average : 0;
+    transformed.reviewCount = stats ? stats.count : 0;
 
     return transformed;
   });
@@ -401,7 +399,7 @@ export async function fetchProductById(id: string): Promise<Product | null> {
     parentCategoriesMap.set(cat.id, cat);
   });
 
-  return transformProduct(
+  const transformed = transformProduct(
     product,
     images,
     sizes,
@@ -413,6 +411,24 @@ export async function fetchProductById(id: string): Promise<Product | null> {
     fetchedCategories,
     parentCategoriesMap
   );
+
+  // Keep product details page in sync with actual reviews table values.
+  const reviewsResult = await supabase
+    .from('customer_profile.reviews')
+    .select('rating')
+    .eq('product_id', id);
+
+  const reviews = (reviewsResult.data || []) as { rating: number }[];
+  if (reviews.length === 0) {
+    transformed.rating = 0;
+    transformed.reviewCount = 0;
+  } else {
+    const sum = reviews.reduce((acc, r) => acc + (r.rating || 0), 0);
+    transformed.rating = Math.round((sum / reviews.length) * 10) / 10;
+    transformed.reviewCount = reviews.length;
+  }
+
+  return transformed;
 }
 
 // Fetch products by category

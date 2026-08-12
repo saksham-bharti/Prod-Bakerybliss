@@ -193,7 +193,7 @@ function ProductCard({ product }: { product: Product }) {
               {renderStars(product.rating)}
             </div>
             <span className="text-xs text-muted-foreground">
-              ({product.reviewCount})
+              ({product.reviewCount ?? 0})
             </span>
           </div>
         </div>

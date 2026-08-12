@@ -32,10 +32,16 @@ interface OrderHistoryTabProps {
 const OrderHistoryTab = ({ orders, onReorder, onViewDetails, onDownloadReceipt }: OrderHistoryTabProps) => {
   const [isHydrated, setIsHydrated] = useState(false);
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [localOrders, setLocalOrders] = useState<Order[]>(orders);
 
   useEffect(() => {
     setIsHydrated(true);
+    setLocalOrders(orders);
   }, []);
+
+  useEffect(() => {
+    setLocalOrders(orders);
+  }, [orders]);
 
   const getStatusColor = (status: Order['status']) => {
     switch (status) {
@@ -87,7 +93,7 @@ const OrderHistoryTab = ({ orders, onReorder, onViewDetails, onDownloadReceipt }
 
   return (
     <div className="space-y-4">
-      {orders.map((order) => (
+      {localOrders.map((order) => (
         <div key={order.id} className="bg-card rounded-lg shadow-warm-md overflow-hidden">
           <div className="p-6">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
@@ -110,7 +116,7 @@ const OrderHistoryTab = ({ orders, onReorder, onViewDetails, onDownloadReceipt }
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 mb-4">
+              <div className="flex flex-wrap gap-2 mb-4">
               <button
                 onClick={() => setExpandedOrder(expandedOrder === order.id ? null : order.id)}
                 className="flex items-center gap-2 px-4 py-2 bg-muted text-foreground rounded-md hover:bg-muted/80 transition-smooth focus:outline-none focus:ring-3 focus:ring-ring focus:ring-offset-2"
@@ -139,6 +145,43 @@ const OrderHistoryTab = ({ orders, onReorder, onViewDetails, onDownloadReceipt }
                 <Icon name="EyeIcon" size={16} />
                 <span>Details</span>
               </button>
+              {order.status !== 'Cancelled' && order.status !== 'Delivered' && (
+                <button
+                  onClick={async () => {
+                    const token = localStorage.getItem('authToken');
+                    if (!token) {
+                      alert('Please sign in to cancel orders');
+                      return;
+                    }
+
+                    try {
+                      const res = await fetch('/api/orders/cancel', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({ orderId: order.id }),
+                      });
+                      const json = await res.json();
+                      if (!res.ok) {
+                        alert(json?.error || 'Could not cancel order');
+                        return;
+                      }
+
+                      // update local state
+                      setLocalOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: 'Cancelled' } : o)));
+                    } catch (err) {
+                      console.error('cancel order error', err);
+                      alert('Could not cancel order');
+                    }
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 bg-destructive text-destructive-foreground rounded-md hover:bg-destructive/90 transition-smooth focus:outline-none focus:ring-3 focus:ring-ring focus:ring-offset-2"
+                >
+                  <Icon name="XMarkIcon" size={16} />
+                  <span>Cancel Order</span>
+                </button>
+              )}
             </div>
 
             {expandedOrder === order.id && (
