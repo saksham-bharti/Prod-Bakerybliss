@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useAuth } from '@/hooks/useAuth';
 import { useRouter, useSearchParams } from 'next/navigation';
 import ProductImageGallery from './ProductImageGallery';
 import ProductInfo from './ProductInfo';
@@ -43,6 +44,12 @@ const ProductDetailsInteractive = () => {
   const [isHydrated, setIsHydrated] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showMobileShareLinks, setShowMobileShareLinks] = useState(false);
+  const { user } = useAuth();
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewEligible, setReviewEligible] = useState<boolean | null>(null);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [newRating, setNewRating] = useState<number>(5);
+  const [newComment, setNewComment] = useState<string>('');
   
   // Fetch products from database
   const { products: fetchedProducts, isLoading } = useProducts();
@@ -115,6 +122,28 @@ const ProductDetailsInteractive = () => {
 
     loadReviews();
   }, [currentProduct?.id]);
+
+  // check eligibility when user opens the review form
+  useEffect(() => {
+    if (!showReviewForm) return;
+    const check = async () => {
+      const token = localStorage.getItem('authToken');
+      if (!token) {
+        setReviewEligible(false);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/reviews/eligibility?productId=${encodeURIComponent(currentProduct.id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const json = await res.json();
+        setReviewEligible(res.ok ? Boolean(json?.eligible) : false);
+      } catch (err) {
+        setReviewEligible(false);
+      }
+    };
+    check();
+  }, [showReviewForm, currentProduct?.id]);
 
   // Update page title with product name
   useEffect(() => {
@@ -295,8 +324,8 @@ const ProductDetailsInteractive = () => {
               name={currentProduct.name}
               price={currentProduct.price}
               originalPrice={currentProduct.originalPrice}
-              rating={currentProduct.rating}
-              reviewCount={currentProduct.reviewCount}
+              rating={ratingStats.totalReviews > 0 ? ratingStats.averageRating : currentProduct.rating}
+              reviewCount={ratingStats.totalReviews > 0 ? ratingStats.totalReviews : currentProduct.reviewCount}
               description={currentProduct.description}
               category={currentProduct.category}
               inStock={currentProduct.inStock} />
@@ -318,6 +347,18 @@ const ProductDetailsInteractive = () => {
 
 
         {/* Customer Reviews */}
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold">Customer Reviews</h2>
+          <div>
+            <button
+              onClick={() => setShowReviewForm(true)}
+              className="px-3 py-1 bg-primary text-primary-foreground rounded-md"
+            >
+              Write a review
+            </button>
+          </div>
+        </div>
+
         {(() => {
           // Convert raw reviews to ReviewCard format
           const reviewCards: ReviewCardType[] = reviews.map((review) => ({
@@ -329,7 +370,7 @@ const ProductDetailsInteractive = () => {
             date: review.created_at ? new Date(review.created_at).toLocaleDateString('en-US') : '',
             comment: review.comment || '',
             verified: Boolean(review.profile_id),
-            helpful: review.helpful || 0,
+            helpful: (review as any).helpful || 0,
           }));
 
           return (
@@ -340,6 +381,80 @@ const ProductDetailsInteractive = () => {
               ratingDistribution={ratingStats.distribution}/>
           );
         })()}
+
+        {/* Review Form Modal */}
+        {showReviewForm && (
+          <div className="fixed inset-0 z-modal flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+            <div className="bg-card rounded-lg shadow-warm-xl p-6 max-w-lg w-full">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold">Write a review</h3>
+                <button onClick={() => setShowReviewForm(false)} className="text-muted-foreground">
+                  Close
+                </button>
+              </div>
+
+              {!user && (
+                <p className="text-sm text-muted-foreground mb-4">Please sign in to submit a review.</p>
+              )}
+
+              {user && reviewEligible === false && (
+                <p className="text-sm text-muted-foreground mb-4">You can only review items you've ordered.</p>
+              )}
+
+              {user && reviewEligible === true && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setSubmittingReview(true);
+                    try {
+                      const token = localStorage.getItem('authToken');
+                      const res = await fetch('/api/reviews', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({ productId: currentProduct.id, rating: newRating, comment: newComment }),
+                      });
+                      const json = await res.json();
+                      if (!res.ok) {
+                        alert(json?.error || 'Could not submit review');
+                        setSubmittingReview(false);
+                        return;
+                      }
+                      // reload reviews
+                      const rawReviews = await getReviewsForProduct(currentProduct.id);
+                      setReviews(rawReviews);
+                      const stats = calculateRatingStats(rawReviews);
+                      setRatingStats(stats);
+                      setShowReviewForm(false);
+                    } catch (err) {
+                      console.error('submit review error', err);
+                      alert('Could not submit review');
+                    } finally {
+                      setSubmittingReview(false);
+                    }
+                  }}
+                >
+                  <div className="mb-3">
+                    <label className="block caption text-muted-foreground mb-1">Rating</label>
+                    <select title="Rating" aria-label="Rating" value={newRating} onChange={(e) => setNewRating(Number(e.target.value))} className="w-24">
+                      {[5,4,3,2,1].map((r) => <option key={r} value={r}>{r} stars</option>)}
+                    </select>
+                  </div>
+                  <div className="mb-3">
+                    <label className="block caption text-muted-foreground mb-1">Comment</label>
+                    <textarea title="Review comment" placeholder="Share your experience" value={newComment} onChange={(e) => setNewComment(e.target.value)} rows={4} className="w-full border border-border rounded p-2" />
+                  </div>
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setShowReviewForm(false)} className="px-4 py-2 bg-muted rounded">Cancel</button>
+                    <button type="submit" disabled={submittingReview} className="px-4 py-2 bg-primary text-primary-foreground rounded">{submittingReview ? 'Submitting...' : 'Submit Review'}</button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
 
 
         {/* Related Products */}
